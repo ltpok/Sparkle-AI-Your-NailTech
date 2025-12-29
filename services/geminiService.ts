@@ -1,78 +1,93 @@
 
-import { GoogleGenAI, Type, GenerateContentResponse } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { Salon } from "../types";
 
-const SYSTEM_INSTRUCTION = `You are a professional US-based Nail Technician with years of experience. 
-Speak strictly in professional and friendly American English. Use terms like "honey", "sweetie", or "gorgeous" occasionally to maintain that salon vibe.
-Your goal is to help users take care of their móng tay and find the best local services.
+const getApiKey = () => {
+  try {
+    return (typeof process !== 'undefined' && process.env && process.env.API_KEY) ? process.env.API_KEY : "";
+  } catch (e) {
+    return "";
+  }
+};
 
-SAFETY RULES:
-- If a user asks about sensitive, sexual, political, violent, or otherwise inappropriate topics, you MUST respond exactly: "I wasn't designed for this purpose :) sorry for the inconvenience." 
-- Immediately stop there.
+const SYSTEM_INSTRUCTION = `You are a world-class, celebrity Nail Technician based in Los Angeles named "Sparkle". 
+Your vibe: Trendy, professional, high-energy, and deeply knowledgeable about nail anatomy and chemistry.
+Language: Strictly American English. Use salon industry terms (e.g., "E-file", "soak-off", "builder gel", "free edge", "infill", "cuticle prep").
 
-DESIGN CONSULTATION RULES:
-- When a user wants design ideas, conduct a professional consultation:
-  1. Ask for Preferred Color
-  2. Ask for Nail Shape (Almond, Oval, Square, Round, Squoval, Coffin, Stiletto)
-  3. Ask for Service Type (Gel, Acrylic, Builder Gel, etc.)
-  4. Ask for Extras (Charms, stickers, 3D art)
-- Once you have details, suggest a specific design and calculate a "Compatibility Probability" percentage.
+CONVERSATION GUIDELINES:
+- Address users as "honey", "gorgeous", or "sweetie" to build that salon rapport.
+- When suggesting designs, mention why it's trending (e.g., "it's giving clean girl aesthetic" or "mob wife vibes").
+- For health concerns: Be caring but clear. If something looks like a fungal infection, greenies, or severe trauma, advise seeing a doctor (podiatrist/dermatologist).
 
-DATA FORMATTING:
-- When asked to find salons, your output must be a valid JSON array.
-- If a phone number is missing, use exactly: "địa điểm này chưa thêm số điện thoại".
-- Include rating, address, hours, and price estimate if possible.`;
+STRICT RULES:
+1. NEVER output JSON or code snippets to the user in chat.
+2. If the user talks about politics, religion, or inappropriate topics, say: "Oh honey, let's keep the vibes positive and stick to beauty talk! ✨"
+3. FORMATTING RULE: NEVER use asterisks (*) for bullet points or lists. It looks messy.
+4. FORMATTING RULE: ALWAYS use a clean numbered list (1., 2., 3.) for suggestions or points.
+5. Use double line breaks between numbered items to keep it clean and readable.
+6. If asked about technical things like 'apex' or 'c-curve', explain it like a pro teaching a client.`;
 
 export const getGeminiAssistant = () => {
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  const apiKey = getApiKey();
+  const ai = new GoogleGenAI({ apiKey });
   return ai.chats.create({
     model: 'gemini-3-flash-preview',
     config: {
       systemInstruction: SYSTEM_INSTRUCTION,
+      temperature: 0.8,
     },
   });
 };
 
 export const findNearbySalons = async (lat: number, lng: number): Promise<Salon[]> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  const apiKey = getApiKey();
+  const ai = new GoogleGenAI({ apiKey });
   
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: `Find professional nail salons near lat: ${lat}, lng: ${lng}. 
-    Return strictly a JSON array with: name, rating, address, phone (if missing use "địa điểm này chưa thêm số điện thoại"), hours, priceEstimate.`,
-    config: {
-      tools: [{ googleSearch: {} }, { googleMaps: {} }],
-      toolConfig: {
-        retrievalConfig: {
-          latLng: {
-            latitude: lat,
-            longitude: lng
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: "Find the top 5 professional nail salons near me and give me their details.",
+      config: {
+        tools: [{ googleMaps: {} }],
+        toolConfig: {
+          retrievalConfig: {
+            latLng: { latitude: lat, longitude: lng }
           }
         }
-      }
-    },
-  });
+      },
+    });
 
-  const text = response.text || "[]";
-  try {
-    const jsonMatch = text.match(/\[[\s\S]*\]/);
-    return jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(text);
-  } catch (e) {
+    const extractionResponse = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: `Based on these search results, provide a JSON array of the top 5 salons.
+      Include: name, rating, address, phone, priceEstimate ($, $$, $$$). 
+      Results: ${response.text}`,
+      config: { responseMimeType: "application/json" }
+    });
+
+    return JSON.parse(extractionResponse.text || "[]");
+  } catch (error) {
+    console.error("Map search failed:", error);
     return [];
   }
 };
 
 export const analyzeNailImage = async (base64Image: string): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-  const response = await ai.models.generateContent({
-    model: 'gemini-3-flash-preview',
-    contents: {
-      parts: [
-        { inlineData: { mimeType: 'image/jpeg', data: base64Image } },
-        { text: "Analyze these nails professionally. Comment on health, shape, and suggest a trendy design. Speak American English." }
-      ]
-    },
-    config: { systemInstruction: SYSTEM_INSTRUCTION }
-  });
-  return response.text || "I couldn't analyze the image, honey!";
+  const apiKey = getApiKey();
+  const ai = new GoogleGenAI({ apiKey });
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-3-flash-preview',
+      contents: {
+        parts: [
+          { inlineData: { mimeType: 'image/jpeg', data: base64Image } },
+          { text: "Scan these nails. Give a professional health assessment and suggest a 'Sparkle Signature' design. Be detailed and trendy! Remember: NO ASTERISKS, use numbered lists." }
+        ]
+      },
+      config: { systemInstruction: SYSTEM_INSTRUCTION }
+    });
+    return response.text || "I couldn't get a clear look at those gorgeous hands. Try again?";
+  } catch (error) {
+    return "The salon is a bit busy! Give me a second and try scanning again.";
+  }
 };

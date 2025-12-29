@@ -8,25 +8,44 @@ const Camera: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [flash, setFlash] = useState(false);
-  const [capabilities, setCapabilities] = useState<any>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Fix: Use useEffect to safely attach stream to video element
+  useEffect(() => {
+    if (stream && videoRef.current) {
+      videoRef.current.srcObject = stream;
+      videoRef.current.onloadedmetadata = () => {
+        videoRef.current?.play().catch(e => console.error("Video play failed:", e));
+      };
+    }
+  }, [stream]);
+
   const startCamera = async () => {
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ 
-        video: { facingMode: 'environment' }
-      });
+      // Trying environment first, fallback to basic video if it fails
+      const constraints = { 
+        video: { 
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        } 
+      };
+      const s = await navigator.mediaDevices.getUserMedia(constraints);
       setStream(s);
-      if (videoRef.current) videoRef.current.srcObject = s;
-      const track = s.getVideoTracks()[0];
-      if (track.getCapabilities) setCapabilities(track.getCapabilities());
       setAnalysis(null);
       setCapturedImage(null);
     } catch (err) {
-      alert("Camera access is needed, gorgeous!");
+      console.error("Camera Error:", err);
+      // Fallback for desktop or blocked environment camera
+      try {
+        const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        setStream(fallbackStream);
+      } catch (fallbackErr) {
+        alert("Camera access is needed, gorgeous! Please check your browser permissions.");
+      }
     }
   };
 
@@ -42,10 +61,12 @@ const Camera: React.FC = () => {
     const track = stream.getVideoTracks()[0];
     const newState = !flash;
     try {
+      // Torch only works on supported mobile browsers
       await track.applyConstraints({ advanced: [{ torch: newState }] } as any);
       setFlash(newState);
     } catch (e) {
-      alert("Flash not available on this device.");
+      console.warn("Flash/Torch not supported");
+      alert("Flash not available on this device, honey.");
     }
   };
 
@@ -53,19 +74,29 @@ const Camera: React.FC = () => {
     if (videoRef.current && canvasRef.current) {
       const video = videoRef.current;
       const canvas = canvasRef.current;
+      
+      // Use video dimensions for high quality
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
+      
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
         const base64 = dataUrl.split(',')[1];
+        
         stopCamera();
         setCapturedImage(dataUrl);
         setLoading(true);
-        const result = await analyzeNailImage(base64);
-        setAnalysis(result);
-        setLoading(false);
+        
+        try {
+          const result = await analyzeNailImage(base64);
+          setAnalysis(result);
+        } catch (error) {
+          setAnalysis("Oops, something went wrong with the scan. Let's try again, sweetie!");
+        } finally {
+          setLoading(false);
+        }
       }
     }
   };
@@ -80,15 +111,34 @@ const Camera: React.FC = () => {
         if (stream) stopCamera();
         setCapturedImage(dataUrl);
         setLoading(true);
-        const result = await analyzeNailImage(base64);
-        setAnalysis(result);
-        setLoading(false);
+        try {
+          const result = await analyzeNailImage(base64);
+          setAnalysis(result);
+        } catch (error) {
+          setAnalysis("I couldn't quite see those nails. Can you upload a clearer one, honey?");
+        } finally {
+          setLoading(false);
+        }
       };
       reader.readAsDataURL(file);
     }
   };
 
-  useEffect(() => { return () => stopCamera(); }, [stopCamera]);
+  const resetToChoice = () => {
+    setCapturedImage(null);
+    setAnalysis(null);
+    stopCamera();
+  };
+
+  const handleRetake = () => {
+    setCapturedImage(null);
+    setAnalysis(null);
+    startCamera();
+  };
+
+  useEffect(() => { 
+    return () => stopCamera(); 
+  }, [stopCamera]);
 
   return (
     <div className="p-6 pb-32 animate-slide-up w-full max-w-md mx-auto">
@@ -113,7 +163,14 @@ const Camera: React.FC = () => {
 
       {stream && (
         <div className="relative rounded-[3rem] overflow-hidden shadow-2xl bg-black aspect-[3/4] border-8 border-white animate-pop">
-          <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+          {/* Added muted and playsInline for better mobile support */}
+          <video 
+            ref={videoRef} 
+            autoPlay 
+            playsInline 
+            muted 
+            className="w-full h-full object-cover" 
+          />
           <div className="absolute top-6 left-6 right-6 flex justify-between items-center z-10">
             <button onClick={toggleFlash} className={`w-10 h-10 rounded-full flex items-center justify-center backdrop-blur-md ${flash ? 'bg-yellow-400 text-black' : 'bg-black/30 text-white'}`}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
@@ -130,20 +187,41 @@ const Camera: React.FC = () => {
 
       {capturedImage && (
         <div className="animate-slide-up">
-          <div className="rounded-[2.5rem] overflow-hidden shadow-lg border-4 border-white mb-6 aspect-video bg-gray-50 flex items-center justify-center">
-            <img src={capturedImage} alt="Captured" className="max-w-full max-h-full object-contain" />
+          <div className="rounded-[2.5rem] overflow-hidden shadow-lg border-4 border-white mb-6 aspect-[4/5] bg-gray-900 flex items-center justify-center">
+            <img 
+              src={capturedImage} 
+              alt="Captured" 
+              className="w-full h-full object-contain" 
+            />
           </div>
-          <div className="bg-white p-8 rounded-[3rem] border border-gray-50 shadow-sm min-h-[200px]">
+          
+          <div className="bg-white p-8 rounded-[3rem] border border-gray-100 shadow-sm min-h-[200px]">
             {loading ? (
               <div className="flex flex-col items-center py-10">
                 <div className="w-12 h-12 border-4 border-pink-100 border-t-pink-600 rounded-full animate-spin mb-4"></div>
-                <p className="text-gray-400 font-serif italic text-sm">Consulting with the lead tech...</p>
+                <p className="text-gray-400 font-serif italic text-sm">Consulting with Sparkle...</p>
               </div>
             ) : (
               <div className="animate-pop">
-                <h3 className="text-pink-600 font-bold text-[10px] uppercase tracking-[0.2em] mb-4 flex items-center">Report Summary <span className="ml-3 flex-1 h-[1px] bg-pink-50"></span></h3>
-                <p className="text-gray-700 leading-relaxed text-sm whitespace-pre-wrap font-medium">{analysis}</p>
-                <button onClick={() => {setCapturedImage(null); setAnalysis(null); startCamera();}} className="mt-8 w-full py-4 bg-gray-50 text-gray-500 rounded-2xl font-bold text-[10px] uppercase tracking-widest hover:bg-gray-100 active:scale-95 transition-all">Scan New Photo</button>
+                <h3 className="text-pink-600 font-bold text-[10px] uppercase tracking-[0.2em] mb-4 flex items-center">Sparkle's Report <span className="ml-3 flex-1 h-[1px] bg-pink-50"></span></h3>
+                <div className="text-gray-700 leading-relaxed text-sm whitespace-pre-wrap font-medium">
+                  {analysis}
+                </div>
+                
+                <div className="mt-8 flex flex-col space-y-3">
+                  <button 
+                    onClick={handleRetake} 
+                    className="w-full py-4 bg-pink-600 text-white rounded-2xl font-bold text-[10px] uppercase tracking-widest shadow-xl shadow-pink-100 active:scale-95 transition-all"
+                  >
+                    Retake Photo
+                  </button>
+                  <button 
+                    onClick={resetToChoice} 
+                    className="w-full py-4 bg-gray-50 text-gray-500 rounded-2xl font-bold text-[10px] uppercase tracking-widest hover:bg-gray-100 active:scale-95 transition-all"
+                  >
+                    New Upload or Camera
+                  </button>
+                </div>
               </div>
             )}
           </div>

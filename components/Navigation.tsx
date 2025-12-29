@@ -60,16 +60,6 @@ const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab }) => {
         </svg>
         {activeTab === AppTab.CAMERA && <div className="absolute -bottom-1 w-1 h-1 bg-pink-500 rounded-full animate-pop"></div>}
       </button>
-
-      <style>{`
-        @keyframes spin-slow {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-        .animate-spin-slow {
-          animation: spin-slow 8s linear infinite;
-        }
-      `}</style>
     </nav>
   );
 };

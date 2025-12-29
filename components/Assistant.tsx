@@ -1,46 +1,65 @@
 
-import React, { useState, useRef, useEffect } from 'react';
-import { getGeminiAssistant } from '../services/geminiService';
-import { ChatMessage } from '../types';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { ChatMessage, Salon } from '../types';
 
 interface AssistantProps {
   initialIntent?: string | null;
   clearIntent: () => void;
+  nearbySalons: Salon[];
+  messages: ChatMessage[];
+  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  input: string;
+  setInput: (val: string) => void;
+  chatInstance: any;
 }
 
-const Assistant: React.FC<AssistantProps> = ({ initialIntent, clearIntent }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: 'model', text: "Hello honey! I'm your lead nail tech. Looking for care advice or a new trend today?" }
-  ]);
-  const [input, setInput] = useState('');
+const Assistant: React.FC<AssistantProps> = ({ 
+  initialIntent, 
+  clearIntent, 
+  nearbySalons, 
+  messages, 
+  setMessages, 
+  input, 
+  setInput, 
+  chatInstance 
+}) => {
   const [loading, setLoading] = useState(false);
-  const chatRef = useRef<any>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    chatRef.current = getGeminiAssistant();
-    
-    if (initialIntent) {
-      handleInitialIntent(initialIntent);
-      clearIntent();
-    }
-  }, [initialIntent]);
+  const formatSalonsForAI = useCallback((salons: Salon[]) => {
+    if (!salons || salons.length === 0) return "No salon data found yet. Suggest checking the Find tab.";
+    // Updated to use 1. 2. 3. instead of * for consistency
+    return salons.map((s, i) => `${i + 1}. ${s.name} (Rating: ${s.rating}, Address: ${s.address})`).join('\n');
+  }, []);
 
-  const handleInitialIntent = async (intent: string) => {
-    const prompt = `I am specifically looking for some "${intent}". Please start a design consultation with me. Ask me about my preferred color, nail shape (like Almond, Oval, Square, Round, or Square-Round/Squoval), service type (Regular, Gel, or Builder Gel), and if I want any charms or extras. Once you have all my info, calculate my design compatibility probability!`;
+  const handleInitialIntent = useCallback(async (intent: string) => {
+    if (!chatInstance || loading) return;
+
+    const salonContext = nearbySalons.length > 0 
+      ? `\n\nCONTEXT (Local Salons): \n${formatSalonsForAI(nearbySalons)}`
+      : "";
+
+    const prompt = `Intent: User clicked "${intent}" from Home. Start the consultation. Remember to use clean numbered lists (1., 2., 3.) and NO asterisks. ${salonContext}`;
     
-    setMessages(prev => [...prev, { role: 'user', text: `I'd like some design ideas!` }]);
+    setMessages(prev => [...prev, { role: 'user', text: `Consult me on: ${intent}` }]);
     setLoading(true);
 
     try {
-      const response = await chatRef.current.sendMessage({ message: prompt });
-      setMessages(prev => [...prev, { role: 'model', text: response.text }]);
+      const response = await chatInstance.sendMessage({ message: prompt });
+      setMessages(prev => [...prev, { role: 'model', text: response.text || "I'm drawing a blank, honey! Ask me again?" }]);
     } catch (error) {
-      setMessages(prev => [...prev, { role: 'model', text: "Oops, something went wrong. Try that again, honey!" }]);
+      setMessages(prev => [...prev, { role: 'model', text: "Salon's too noisy! Can you repeat that, sweetie?" }]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [chatInstance, loading, nearbySalons, formatSalonsForAI, setMessages]);
+
+  useEffect(() => {
+    if (initialIntent && chatInstance) {
+      handleInitialIntent(initialIntent);
+      clearIntent();
+    }
+  }, [initialIntent, chatInstance, handleInitialIntent, clearIntent]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -49,18 +68,25 @@ const Assistant: React.FC<AssistantProps> = ({ initialIntent, clearIntent }) => 
   }, [messages, loading]);
 
   const handleSend = async () => {
-    if (!input.trim() || loading) return;
+    if (!input.trim() || loading || !chatInstance) return;
 
     const userMsg = input.trim();
     setInput('');
     setMessages(prev => [...prev, { role: 'user', text: userMsg }]);
     setLoading(true);
 
+    const isLocationQuery = ['where', 'find', 'near', 'salon', 'shop', 'tiệm', 'địa điểm'].some(kw => userMsg.toLowerCase().includes(kw));
+    let finalPrompt = userMsg;
+
+    if (isLocationQuery && nearbySalons.length > 0) {
+      finalPrompt = `${userMsg}\n\n(Context - these are the user's local salons: ${formatSalonsForAI(nearbySalons)})`;
+    }
+
     try {
-      const response = await chatRef.current.sendMessage({ message: userMsg });
-      setMessages(prev => [...prev, { role: 'model', text: response.text }]);
+      const response = await chatInstance.sendMessage({ message: finalPrompt });
+      setMessages(prev => [...prev, { role: 'model', text: response.text || "My polish isn't dry yet, give me a second!" }]);
     } catch (error) {
-      setMessages(prev => [...prev, { role: 'model', text: "Oops, something went wrong. Try that again, honey!" }]);
+      setMessages(prev => [...prev, { role: 'model', text: "Dropped my file! Let's try that one more time." }]);
     } finally {
       setLoading(false);
     }
@@ -68,61 +94,63 @@ const Assistant: React.FC<AssistantProps> = ({ initialIntent, clearIntent }) => 
 
   return (
     <div className="flex flex-col h-screen bg-white">
-      <header className="px-6 py-4 border-b border-gray-50 flex items-center space-x-3 bg-white z-10">
-        <div className="w-10 h-10 bg-pink-100 rounded-full flex items-center justify-center text-xl shadow-inner animate-pop">💅</div>
-        <div>
-          <h2 className="text-sm font-bold text-gray-900 leading-none">AI Tech Professional</h2>
-          <div className="flex items-center mt-1">
-            <span className="w-1.5 h-1.5 bg-green-500 rounded-full mr-1 animate-pulse"></span>
-            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Active Now</span>
+      <header className="px-6 py-5 border-b border-gray-50 flex items-center justify-between bg-white z-10 shrink-0 shadow-sm">
+        <div className="flex items-center space-x-4">
+          <div className="w-12 h-12 bg-gray-900 rounded-2xl flex items-center justify-center text-xl shadow-lg rotate-3">✨</div>
+          <div>
+            <h2 className="text-sm font-bold text-gray-900 tracking-tight text-black">Sparkle AI</h2>
+            <div className="flex items-center mt-1">
+              <span className="w-1.5 h-1.5 bg-green-500 rounded-full mr-2 animate-pulse"></span>
+              <span className="text-[9px] text-gray-400 font-bold uppercase tracking-widest">Lead Tech Online</span>
+            </div>
           </div>
         </div>
       </header>
 
       <div 
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-6 py-8 space-y-6 scroll-smooth bg-gray-50/30"
+        className="flex-1 overflow-y-auto px-6 py-8 space-y-8 bg-[#fafafb]"
       >
         {messages.map((msg, i) => (
           <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`animate-pop max-w-[85%] p-5 rounded-3xl text-sm leading-relaxed shadow-sm ${
+            <div className={`animate-pop max-w-[85%] p-5 rounded-[2rem] text-sm leading-relaxed ${
               msg.role === 'user' 
-                ? 'bg-gray-900 text-white rounded-br-none shadow-gray-200' 
-                : 'bg-white text-gray-800 rounded-bl-none border border-pink-100'
+                ? 'bg-gray-900 text-white rounded-br-none shadow-xl shadow-gray-200' 
+                : 'bg-white text-gray-800 rounded-bl-none border border-gray-100 shadow-sm'
             }`}>
-              <p className="whitespace-pre-wrap">{msg.text}</p>
+              <div className="whitespace-pre-wrap font-medium">
+                {msg.text}
+              </div>
             </div>
           </div>
         ))}
         {loading && (
           <div className="flex justify-start">
-            <div className="animate-pop bg-white p-4 rounded-3xl rounded-bl-none flex space-x-2 border border-pink-50">
-              <div className="w-1.5 h-1.5 bg-pink-300 rounded-full animate-bounce"></div>
-              <div className="w-1.5 h-1.5 bg-pink-300 rounded-full animate-bounce delay-100"></div>
-              <div className="w-1.5 h-1.5 bg-pink-300 rounded-full animate-bounce delay-200"></div>
+            <div className="animate-pop bg-white p-5 rounded-[2rem] rounded-bl-none flex space-x-2 border border-gray-100">
+              <div className="w-1.5 h-1.5 bg-pink-400 rounded-full animate-bounce"></div>
+              <div className="w-1.5 h-1.5 bg-pink-400 rounded-full animate-bounce delay-150"></div>
+              <div className="w-1.5 h-1.5 bg-pink-400 rounded-full animate-bounce delay-300"></div>
             </div>
           </div>
         )}
       </div>
 
-      <div className="p-6 pb-32 bg-white border-t border-gray-50">
-        <div className="flex items-center space-x-2 bg-gray-50 p-2 rounded-[2rem] border border-gray-100 focus-within:border-pink-200 transition-colors">
+      <div className="p-6 pb-32 bg-white border-t border-gray-50 shrink-0">
+        <div className="flex items-center space-x-3 bg-gray-50 p-1.5 rounded-3xl border border-gray-100 focus-within:border-pink-200 focus-within:bg-white transition-all shadow-inner">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder="Ask about designs, colors, shapes..."
-            className="flex-1 bg-transparent px-5 py-3 text-sm focus:outline-none placeholder-gray-400 font-medium"
+            placeholder="Ask Sparkle anything..."
+            className="flex-1 bg-transparent px-5 py-3 text-sm focus:outline-none placeholder-gray-400 font-semibold text-gray-900"
           />
           <button
             onClick={handleSend}
-            disabled={loading}
-            className="bg-pink-600 text-white w-12 h-12 rounded-full flex items-center justify-center disabled:opacity-50 transition-all shadow-lg shadow-pink-200 active:scale-90 hover:bg-pink-700"
+            disabled={loading || !chatInstance}
+            className="bg-gray-900 text-white w-12 h-12 rounded-2xl flex items-center justify-center disabled:opacity-20 active:scale-90 transition-all shadow-lg"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 rotate-90" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
-            </svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
         </div>
       </div>

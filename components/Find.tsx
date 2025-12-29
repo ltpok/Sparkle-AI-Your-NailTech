@@ -3,8 +3,12 @@ import React, { useState, useEffect } from 'react';
 import { findNearbySalons } from '../services/geminiService';
 import { Salon } from '../types';
 
-const Find: React.FC = () => {
-  const [salons, setSalons] = useState<Salon[]>([]);
+interface FindProps {
+  salons: Salon[];
+  setSalons: (salons: Salon[]) => void;
+}
+
+const Find: React.FC<FindProps> = ({ salons, setSalons }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +40,9 @@ const Find: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchSalons();
+    if (salons.length === 0) {
+      fetchSalons();
+    }
   }, []);
 
   return (
